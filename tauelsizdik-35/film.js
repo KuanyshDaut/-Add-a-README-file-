@@ -1,30 +1,30 @@
-// film.js · «Тәуелсіздікке 35 жыл» интросы — 1080×1920, 15 с, 96 BPM (бит = 0.625 с, такт = 2.5 с).
+// film.js · «Тәуелсіздікке 35 жыл» интросы — 15 с, 96 BPM (бит = 0.625 с, такт = 2.5 с).
+// Екі формат бір кодтан: тік 1080×1920 және көлденең 1920×1080 (кадр өлшемін --size береді; LY макетті таңдайды).
 // Бір постер қабат-қабат басылады; батыр барысымен бөлек қабат боп ұшып келіп, 10.0 с-та регистрге түседі.
 import { makeTextures, paperSheet, ink, wipeRegion, wipeFront, squeegee, screenFrame, inkFinish, bandSteps,
   polyPath, circlePath, ringPath, rectPath, ridgeLine, clamp, lerp, hash, mulberry } from './engine/silk.js';
 
-export const W = 1080, H = 1920, DUR = 15.0, BPM = 96, BEAT = 60 / BPM;
-const M = 40;                                   // қағаз жиегі
-const ART = [M, M, W - 2 * M, H - 2 * M];
+export const DUR = 15.0, BPM = 96, BEAT = 60 / BPM;
+let W = 1080, H = 1920, M = 40, ART = [M, M, W - 2 * M, H - 2 * M], LY;
 const PAL = { sky: '#00AFCA', sky1: '#BFE6EE', mtn: '#6F97A8', stone: '#D8C49A', dark: '#143746', gold: '#F5B820', paper: '#F3EAD6' };
 const FD = 'Oswald', FL = 'Montserrat';
 
 // ---------- уақыт сызығы (бәрі осыдан оқиды) ----------
 // pull: [t0, t1, box, angle(rad), dir]
-const PULLS = {
-  sky1:   [0.30, 1.25, [M, M, W - 2 * M, 1300], -0.06],
-  sky2:   [1.30, 2.50, [M, M, W - 2 * M, 1300], 0.05],
-  sun:    [3.125, 3.75, [M, 270, W - 2 * M, 580], -0.05],
-  mtn:    [3.75, 4.375, [M, 800, W - 2 * M, 520], 0.04],
-  mtnLit: [4.10, 4.6875, [M, 800, W - 2 * M, 520], 0.04],
-  trees:  [4.375, 5.00, [M, 1150, W - 2 * M, 300], -0.04],
-  stone:  [5.00, 5.625, [M, 690, W - 2 * M, 930], 0.03],
-  shade:  [5.625, 5.9375, [M, 690, W - 2 * M, 930], 0.03],
-  header: [10.00, 10.9375, [M, 110, W - 2 * M, 180], 0, 'right'],
-  band:   [11.00, 11.5625, [M, 1540, W - 2 * M, 340], 0.02],
-  it35:   [11.5625, 11.875, [M, 1560, 520, 300], 0, 'right'],
-  itYear: [11.875, 12.1875, [560, 1560, 480, 160], 0, 'right'],
-  itCity: [12.1875, 12.50, [560, 1720, 480, 140], 0, 'right'],
+const PULLS = {                                  // [t0, t1, box (макеттен), angle, dir]
+  sky1:   [0.30, 1.25, null, -0.06],
+  sky2:   [1.30, 2.50, null, 0.05],
+  sun:    [3.125, 3.75, null, -0.05],
+  mtn:    [3.75, 4.375, null, 0.04],
+  mtnLit: [4.10, 4.6875, null, 0.04],
+  trees:  [4.375, 5.00, null, -0.04],
+  stone:  [5.00, 5.625, null, 0.03],
+  shade:  [5.625, 5.9375, null, 0.03],
+  header: [10.00, 10.9375, null, 0, 'right'],
+  band:   [11.00, 11.5625, null, 0.02],
+  it35:   [11.5625, 11.875, null, 0, 'right'],
+  itYear: [11.875, 12.1875, null, 0, 'right'],
+  itCity: [12.1875, 12.50, null, 0, 'right'],
 };
 const SCREEN = { down: [0.0, 0.30], lift: [2.55, 2.95] };
 const LAND = 10.0, FLY0 = 6.0;
@@ -86,34 +86,69 @@ function wetGloss(ctx, path, k, rule = 'nonzero') {
   if (k <= 0) return; ctx.save(); ctx.globalAlpha = .13 * k; ctx.fillStyle = '#ffffff'; ctx.fill(path, rule); ctx.restore();
 }
 
+// ---------- макеттер ----------
+// Монумент (стела, күн, батыр) тік макеттің координатасында салынады да, MT матрицасымен орнына қойылады:
+// mon = { x, ycap, k }: стела осі, капитель биіктігі, масштаб (тік макетте 540, 860, 1).
+const TALL = {
+  W: 1080, H: 1920, M: 40, mon: { x: 540, ycap: 860, k: 1 }, sunK: 1,
+  sky1H: 1300, sky2Solid: 520, bands: [560, 940],
+  ridge: [[20, 1010], [1060, 990], 260], ridgeMax: 1060, mtnBottom: 1320, snowS: [70, 20],
+  peaks: [[150, 870], [330, 905], [520, 850], [700, 915], [900, 860], [1020, 935]],
+  trees: { rectY: 1330, rectH: 120, h: [150, 90], base: [1360, 20], w: [30, 10], step: [46, 14] },
+  plaza: { y0: 1430, y1: 1560, lineY: [1502, 6], lines: 6, spread: 150 },
+  band: [1560, 1880],
+  boxes: { sky1: [40, 40, 1000, 1300], sky2: [40, 40, 1000, 1300], sun: [40, 270, 1000, 580], mtn: [40, 800, 1000, 520], mtnLit: [40, 800, 1000, 520],
+    trees: [40, 1150, 1000, 300], stone: [40, 690, 1000, 930], shade: [40, 690, 1000, 930], header: [40, 110, 1000, 180], band: [40, 1540, 1000, 340],
+    it35: [40, 1560, 520, 300], itYear: [560, 1560, 480, 160], itCity: [560, 1720, 480, 140] },
+  KEYS: [[6.0, 1290, 30, 1.7], [7.0, 1080, 320, 1.5], [8.0, 800, 540, 1.36], [9.0, 610, 750, 1.28], [9.6, 562, 838, 1.25], [10.0, 560, 842, 1.25]],
+  land: [548, 860, 1.25],
+};
+const WIDE = {
+  W: 1920, H: 1080, M: 36, mon: { x: 1300, ycap: 430, k: 0.62 }, sunK: 1.15,
+  sky1H: 780, sky2Solid: 270, bands: [322, 560],
+  ridge: [[16, 600], [1904, 590], 160], ridgeMax: 640, mtnBottom: 800, snowS: [48, 14],
+  peaks: [[150, 470], [380, 438], [610, 482], [840, 428], [1070, 468], [1290, 446], [1530, 418], [1760, 462], [1900, 490]],
+  trees: { rectY: 700, rectH: 80, h: [95, 60], base: [716, 12], w: [20, 7], step: [31, 10] },
+  plaza: { y0: 770, y1: 872, lineY: [834, 4], lines: 12, spread: 112 },
+  band: [872, 1044],
+  boxes: { sky1: [36, 36, 1848, 780], sky2: [36, 36, 1848, 780], sun: [36, 100, 1848, 400], mtn: [36, 400, 1848, 400], mtnLit: [36, 400, 1848, 400],
+    trees: [36, 600, 1848, 190], stone: [36, 400, 1848, 480], shade: [36, 400, 1848, 480], header: [36, 80, 1120, 200], band: [36, 860, 1848, 196],
+    it35: [36, 880, 616, 160], itYear: [652, 880, 616, 160], itCity: [1268, 880, 616, 160] },
+  KEYS: [[6.0, 1990, 220, 1.05], [7.0, 1720, 330, .97], [8.0, 1500, 392, .9], [9.0, 1370, 404, .87], [9.6, 1318, 424, .85], [10.0, 1316, 428, .85]],
+  land: [1305, 430, .85],
+};
+let MT = new DOMMatrix();
+const TM = (path, m = MT) => { const q = new Path2D(); q.addPath(path, m); return q; };
+
 // ---------- сахна геометриясы (постер бірлігі = пиксель) ----------
 const SUN = [540, 640];
 const G = {};
 function buildScene() {
   // Алатау: жотасы, қар бөрiктері (басылмаған қағаз), күн жақ беткейлері
-  const ridge = ridgeLine([M - 20, 1010], [W - M + 20, 990], 260, 7, 35);
-  const peaks = [[150, 870], [330, 905], [520, 850], [700, 915], [900, 860], [1020, 935]];
-  const rp = ridge.map(([x, y]) => { let yy = y; for (const [px, py] of peaks) { const d = Math.abs(x - px); yy = Math.min(yy, py + d * 0.95 + (hash(x * .37) - .5) * 14); } return [x, Math.min(yy, 1060)]; });
-  G.mtn = polyPath([...rp, [W - M + 20, 1320], [M - 20, 1320]]);
+  const ridge = ridgeLine(LY.ridge[0], LY.ridge[1], LY.ridge[2], 7, 35);
+  const peaks = LY.peaks;
+  const rp = ridge.map(([x, y]) => { let yy = y; for (const [px, py] of peaks) { const d = Math.abs(x - px); yy = Math.min(yy, py + d * 0.95 + (hash(x * .37) - .5) * 14); } return [x, Math.min(yy, LY.ridgeMax)]; });
+  G.mtn = polyPath([...rp, [W - M + 20, LY.mtnBottom], [M - 20, LY.mtnBottom]]);
   G.snow = new Path2D(); G.lit = new Path2D();
   for (const [px, py] of peaks) {
-    const s = 70 + hash(px) * 20, j = (k) => (hash(px + k) - .5) * 18;
+    const s = LY.snowS[0] + hash(px) * LY.snowS[1], j = (k) => (hash(px + k) - .5) * 18;
     poly([[px, py - 2], [px + s * .95, py + s], [px + s * .6, py + s * .78 + j(1)], [px + s * .3, py + s * 1.05 + j(2)], [px, py + s * .8 + j(3)], [px - s * .35, py + s * 1.0 + j(4)], [px - s * .7, py + s * .82 + j(5)], [px - s * .95, py + s]], G.snow);
     poly([[px - 1, py + 2], [px - s * 1.6, py + s * 1.55], [px - s * .9, py + s * 2.3], [px - s * .25, py + s * 1.6], [px - s * .05, py + s * .9]], G.lit);
   }
   // аспан қабаттары қарды да қағаз күйінде қалдырады
-  G.sky1 = rectPath(M, M, W - 2 * M, 1300);
-  G.sky2 = new Path2D(); G.sky2.rect(M, M, W - 2 * M, 520); G.sky2.addPath(bandSteps(M, W - 2 * M, 560, 940, 6, 0));
+  G.sky1 = rectPath(M, M, W - 2 * M, LY.sky1H);
+  G.sky2 = new Path2D(); G.sky2.rect(M, M, W - 2 * M, LY.sky2Solid); G.sky2.addPath(bandSteps(M, W - 2 * M, LY.bands[0], LY.bands[1], 6, 0));
   // күн: диск + 32 сәуле + екі сақина
   const [sx, sy] = SUN; G.sun = new Path2D();
   circ(sx, sy, 92, G.sun);
   for (let i = 0; i < 32; i++) { const a = i / 32 * Math.PI * 2, da = Math.PI / 32 * .55; poly([[sx + Math.cos(a - da) * 110, sy + Math.sin(a - da) * 110], [sx + Math.cos(a) * 196, sy + Math.sin(a) * 196], [sx + Math.cos(a + da) * 110, sy + Math.sin(a + da) * 110]], G.sun); }
   G.sunRings = [ringPath(sx, sy, 214, 228), ringPath(sx, sy, 244, 252)];
+  { const SM = MT.multiply(new DOMMatrix().translate(sx, sy).scale(LY.sunK).translate(-sx, -sy)); G.sun = TM(G.sun, SM); G.sunRings = G.sunRings.map(r => TM(r, SM)); }
   // шыршалар қатары
-  G.trees = new Path2D(); const r = mulberry(4);
-  G.trees.rect(M, 1330, W - 2 * M, 120);
-  for (let x = M - 10; x < W - M + 30; x += 46 + r() * 14) {
-    const h = 150 + r() * 90, base = 1360 + r() * 20, w = 30 + r() * 10, pts = [[x, base - h]];
+  G.trees = new Path2D(); const r = mulberry(4), TR = LY.trees;
+  G.trees.rect(M, TR.rectY, W - 2 * M, TR.rectH);
+  for (let x = M - 10; x < W - M + 30; x += TR.step[0] + r() * TR.step[1]) {
+    const h = TR.h[0] + r() * TR.h[1], base = TR.base[0] + r() * TR.base[1], w = TR.w[0] + r() * TR.w[1], pts = [[x, base - h]];
     const tiers = 5;
     for (let k = 1; k <= tiers; k++) { const yy = base - h + h * k / tiers, ww = w * k / tiers + 6; pts.push([x + ww, yy + 4], [x + ww * .45, yy - 6]); }
     pts.push([x + 6, base + 10], [x - 6, base + 10]);
@@ -122,7 +157,6 @@ function buildScene() {
   }
   // алаң, тұғыр, стела (тас бояу)
   G.stone = new Path2D();
-  poly([[M, 1430], [W - M, 1430], [W - M, 1560], [M, 1560]], G.stone);
   poly([[392, 1410], [688, 1410], [700, 1440], [380, 1440]], G.stone);     // баспалдақ
   poly([[300, 1440], [780, 1440], [800, 1470], [280, 1470]], G.stone);
   poly([[440, 1325], [640, 1325], [650, 1410], [430, 1410]], G.stone);      // тұғыр
@@ -137,11 +171,15 @@ function buildScene() {
   poly([[540, 870], [680, 852], [664, 878], [540, 878]], G.shade);
   poly([[540, 1440], [800, 1470], [780, 1440]], G.shade);
   poly([[380, 1440], [700, 1440], [688, 1430], [392, 1430]], G.shade);
-  for (let k = -6; k <= 6; k++) { if (k === 0) continue; const x0 = 540 + k * 26, x1 = 540 + k * 150; poly([[x0 - 2.5, 1470], [x0 + 2.5, 1470], [x1 + 6, 1560], [x1 - 6, 1560]], G.shade); }
-  poly([[M, 1502], [W - M, 1502], [W - M, 1508], [M, 1508]], G.shade);
   // жолақтағы ұсақ белгі: стеланың ою бөлігі (қою)
   G.stelaDark = new Path2D();
   for (let i = 0; i < 2; i++) poly([[505 - i, 930 + i * 22], [575 + i, 930 + i * 22], [575 + i, 935 + i * 22], [505 - i, 935 + i * 22]], G.stelaDark);
+  // монумент орнына қойылады; алаң мен оның жолдары кадр бойынша салынады
+  G.stone = TM(G.stone); G.shade = TM(G.shade); G.stelaDark = TM(G.stelaDark);
+  const PZ = LY.plaza, mx = LY.mon.x, k0 = LY.mon.k, sb = LY.mon.ycap + (1470 - 860) * k0;
+  const plaza = new Path2D(); poly([[M, PZ.y0], [W - M, PZ.y0], [W - M, PZ.y1], [M, PZ.y1]], plaza); plaza.addPath(G.stone); G.stone = plaza;
+  for (let i = -PZ.lines; i <= PZ.lines; i++) { if (i === 0) continue; const x0 = mx + i * 26 * k0, x1 = mx + i * PZ.spread; poly([[x0 - 2.5 * k0, sb], [x0 + 2.5 * k0, sb], [x1 + 6, PZ.y1], [x1 - 6, PZ.y1]], G.shade); }
+  poly([[M, PZ.lineY[0]], [W - M, PZ.lineY[0]], [W - M, PZ.lineY[0] + PZ.lineY[1]], [M, PZ.lineY[0] + PZ.lineY[1]]], G.shade);
 
   // ---------- батыр мен барыс (жергілікті координат: табаны y=0, басы солға) ----------
   const L = [[-118, -132], [-95, -140], [-70, -120], [-20, -112], [40, -114], [90, -106], [110, -86], [106, -58], [100, -30], [98, 0], [74, 0], [76, -36], [40, -54],
@@ -186,12 +224,11 @@ function buildScene() {
 }
 
 // ---------- батырдың ұшу жолы ----------
-const HS = 1.25;
-const KEYS = [[6.0, 1290, 30, 1.7], [7.0, 1080, 320, 1.5], [8.0, 800, 540, 1.36], [9.0, 610, 750, 1.28], [9.6, 562, 838, HS], [10.0, 560, 842, HS]];
+let KEYS = TALL.KEYS;
 const smoothstep = x => x * x * (3 - 2 * x);
 function heroState(t) {
   if (t < FLY0) return null;
-  if (t >= LAND) return { x: 548, y: 860, s: HS, wing: 0, loose: 0, tilt: 0 };
+  if (t >= LAND) return { x: LY.land[0], y: LY.land[1], s: LY.land[2], wing: 0, loose: 0, tilt: 0 };
   let k = 0; while (k < KEYS.length - 2 && t > KEYS[k + 1][0]) k++;
   const A = KEYS[k], B = KEYS[k + 1], u = smoothstep(clamp((t - A[0]) / (B[0] - A[0])));
   // Катмулл-Ром позиция үшін
@@ -204,11 +241,21 @@ function heroState(t) {
   wing *= fade;
   const loose = 1;                                                   // қону сәтіне дейін бос қабат
   const tilt = (cr(1) - (KEYS[k][1])) * 0 + lerp(-0.18, 0, smoothstep(clamp((t - FLY0) / 3.4)));
-  return { x: cr(1), y: cr(2), s: cr(3), wing, loose, tilt, hover: t > 9.3 ? Math.sin((t - 9.3) * 9) * 3 * fade : 0 };
+  return { x: cr(1), y: cr(2), s: cr(3), wing, loose, tilt, hover: t > 9.3 ? Math.sin((t - 9.3) * 9) * 3 * LY.mon.k * fade : 0 };
 }
 
 // ---------- камера ----------
-function camera(t) {
+function camera(t) { return LY === WIDE ? cameraWide(t) : cameraTall(t); }
+function cameraWide(t) {
+  // тікпен бірдей грамматика: ракельмен бірге трак → рама көтерілгенде шегіну → ұшқанда монументке push → регистрде кері
+  const s1 = smoothstep(clamp((t - .15) / .7)), back = smoothstep(clamp((t - 2.55) / .45));
+  const lim = (z, c, half, size) => clamp(c, half / z, size - half / z);
+  if (t < 3.0) { const z = lerp(lerp(1.0, 1.1, s1), 1.0, back); const cy = lerp(lerp(lerp(540, 491, s1), 589, clamp((t - .85) / 1.75)), 540, back); return { z, cx: 960, cy: lim(z, cy, 540, H), roll: lerp(-0.008, 0, back) }; }
+  if (t < FLY0) return { z: 1, cx: 960, cy: 540, roll: 0 };
+  const u = t < LAND ? smoothstep(clamp((t - FLY0) / 3.6)) : 1 - smoothstep(clamp((t - LAND) / .45));
+  const z = lerp(1, 1.08, u); return { z, cx: lim(z, lerp(960, LY.mon.x, u), 960, W), cy: lim(z, lerp(540, 380, u), 540, H), roll: 0 };
+}
+function cameraTall(t) {
   // 0–3: сәл жақын трак ракельмен бірге, 2.62–3.0 рама көтерілгенде шегіну; 6–9.6 стелаға push; 10.0 соққыда кері.
   if (t < 3.0) { const z = lerp(lerp(1.0, 1.1, smoothstep(clamp((t - .15) / .7))), 1.0, smoothstep(clamp((t - 2.55) / .45))); const cy = lerp(lerp(lerp(960, 873, smoothstep(clamp((t - .15) / .7))), 1047, clamp((t - .85) / 1.75)), 960, smoothstep(clamp((t - 2.55) / .45))); return { z, cx: 540, cy, roll: lerp(-0.012, 0, smoothstep(clamp((t - 2.55) / .45))) }; }
   if (t < FLY0) return { z: 1, cx: 540, cy: 960, roll: 0 };
@@ -224,15 +271,37 @@ function fitFont(ctx, text, weight, family, size, spacing, maxW) {
 }
 let TX = {};
 function layoutText(ctx) {
+  if (LY === WIDE) {
+    const hs = fitFont(ctx, HEADER, 700, FD, 190, s => s * .06, 1000);
+    ctx.font = `700 ${hs}px ${FD}`; ctx.letterSpacing = hs * .06 + 'px';
+    TX.header = { size: hs, x: 96, y: 252, w: ctx.measureText(HEADER).width };
+    const by = 1012; TX.by = by; const cw = (W - 2 * M) / 3;
+    TX.rule1 = M + cw - 3; TX.rule2 = M + 2 * cw - 3;
+    ctx.font = `700 150px ${FD}`; ctx.letterSpacing = '0px'; const w35 = ctx.measureText('35').width;
+    ctx.font = `700 74px ${FD}`; ctx.letterSpacing = '3px'; const wj = ctx.measureText('ЖЫЛ!').width;
+    TX.x35l = M + cw / 2 - (w35 + 16 + wj) / 2; TX.x35 = TX.x35l + w35 + 16;
+    ctx.font = `600 80px ${FD}`; ctx.letterSpacing = '2px'; TX.yearX = M + cw * 1.5 - ctx.measureText('1991–2026').width / 2;
+    TX.citySize = 54; ctx.font = `600 54px ${FL}`; ctx.letterSpacing = 54 * .3 + 'px'; TX.cityX = M + cw * 2.5 - (ctx.measureText('АЛМАТЫ').width - 54 * .3) / 2;
+    return;
+  }
   const hs = fitFont(ctx, HEADER, 700, FD, 180, s => s * .06, W - 2 * M - 70);
   ctx.font = `700 ${hs}px ${FD}`; ctx.letterSpacing = hs * .06 + 'px';
   const hw = ctx.measureText(HEADER).width;
   TX.header = { size: hs, x: (W - hw) / 2 + hs * .03, y: 270, w: hw };
+  ctx.font = `700 250px ${FD}`; ctx.letterSpacing = '0px'; TX.x35 = 76 + ctx.measureText('35').width + 16;
+  ctx.font = `700 112px ${FD}`; ctx.letterSpacing = '4px'; TX.colX = TX.x35 + ctx.measureText('ЖЫЛ!').width + 56;
+  TX.citySize = fitFont(ctx, 'АЛМАТЫ', 600, FL, 54, s => s * .3, W - 76 - TX.colX);
+  TX.yearSize = fitFont(ctx, '1991–2026', 600, FD, 110, () => 2, W - 82 - TX.colX);
 }
 
 // ---------- кадр ----------
 let ctx, TEX;
 export function setup(canvas) {
+  LY = canvas.width > canvas.height ? WIDE : TALL;
+  W = LY.W; H = LY.H; M = LY.M; ART = [M, M, W - 2 * M, H - 2 * M]; KEYS = LY.KEYS;
+  canvas.width = W; canvas.height = H;
+  for (const k in PULLS) PULLS[k][2] = LY.boxes[k];
+  MT = new DOMMatrix().translate(LY.mon.x, LY.mon.ycap).scale(LY.mon.k).translate(-540, -860);
   ctx = canvas.getContext('2d');
   TEX = makeTextures(PAL.paper, 19);
   buildScene(); layoutText(ctx);
@@ -275,7 +344,11 @@ function drawHero(t) {
   const body = new Path2D(); body.addPath(G.leo); body.addPath(G.man);
   const gold = new Path2D(); gold.addPath(nearW); gold.addPath(G.helmet);
   // регистрге түскен сәттегі жаңа бояу жылтыры
-  if (t >= LAND) { const k = clamp(1 - (t - LAND) / WET); if (k > 0) { const all = new Path2D(); [body, gold, farW].forEach(p => all.addPath(p, base)); wetGloss(ctx, all, k); } }
+  if (t >= LAND) {
+    const all = new Path2D(); [body, gold, farW].forEach(p => all.addPath(p, base));
+    const k = clamp(1 - (t - LAND) / WET); if (k > 0) wetGloss(ctx, all, k);
+    ctx.save(); ctx.clip(all); inkFinish(ctx, TEX, 0, 0, W, H, .6); ctx.restore();   // бояу дақтары тек батырдың үстінде
+  }
 }
 
 function drawText(t) {
@@ -287,9 +360,19 @@ function drawText(t) {
       { color: PAL.dark, reg: R2(81, 1.6), clip: pullClip('header', t, 81) });
   }
   // төменгі қою инфо-жолақ
-  const bandP = new Path2D(); bandP.rect(M, 1560, W - 2 * M, H - M - 1560);
+  const bandP = new Path2D(); bandP.rect(M, LY.band[0], W - 2 * M, LY.band[1] - LY.band[0]);
   layer('band', { path: bandP }, PAL.dark, t, 82, { trap: 1 });
   const item = (name, color, fn, seed) => { if (prog(name, t) <= 0) return; ink(ctx, { paint: fn }, { color, reg: R2(seed, 1.2), clip: pullClip(name, t, seed) }); };
+  if (LY === WIDE) {
+    const y = TX.by;
+    item('it35', PAL.gold, (c) => { c.font = `700 150px ${FD}`; c.letterSpacing = '0px'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText('35', TX.x35l, y + 8); }, 83);
+    item('it35', PAL.sky1, (c) => { c.font = `700 74px ${FD}`; c.letterSpacing = '3px'; c.textAlign = 'left'; c.fillText('ЖЫЛ!', TX.x35, y); }, 84);
+    if (prog('it35', t) > 0) ink(ctx, { path: rectPath(TX.rule1, 906, 6, 112) }, { color: PAL.sky1, reg: R2(89, 1), clip: pullClip('it35', t, 89) });
+    item('itYear', PAL.sky1, (c) => { c.font = `600 80px ${FD}`; c.letterSpacing = '2px'; c.textAlign = 'left'; c.fillText('1991–2026', TX.yearX, y); }, 85);
+    if (prog('itYear', t) > 0) ink(ctx, { path: rectPath(TX.rule2, 906, 6, 112) }, { color: PAL.sky1, reg: R2(90, 1), clip: pullClip('itYear', t, 90) });
+    item('itCity', PAL.paper, (c) => { c.font = `600 54px ${FL}`; c.letterSpacing = 54 * .3 + 'px'; c.textAlign = 'left'; c.fillText('АЛМАТЫ', TX.cityX, y - 6); }, 86);
+    return;
+  }
   item('it35', PAL.gold, (c) => { c.font = `700 250px ${FD}`; c.letterSpacing = '0px'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText('35', 76, 1842); }, 83);
   item('it35', PAL.sky1, (c) => { c.font = `700 112px ${FD}`; c.letterSpacing = '4px'; c.textAlign = 'left'; c.fillText('ЖЫЛ!', TX.x35, 1842); }, 84);
   if (prog('it35', t) > 0) ink(ctx, { path: rectPath(TX.colX - 30, 1600, 6, 244) }, { color: PAL.sky1, reg: R2(89, 1), clip: pullClip('it35', t, 89) });
@@ -300,12 +383,6 @@ function drawText(t) {
 export function render(t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#2B2622'; ctx.fillRect(0, 0, W, H);
-  if (TX.x35 == null) {
-    ctx.font = `700 250px ${FD}`; ctx.letterSpacing = '0px'; TX.x35 = 76 + ctx.measureText('35').width + 16;
-    ctx.font = `700 112px ${FD}`; ctx.letterSpacing = '4px'; TX.colX = TX.x35 + ctx.measureText('ЖЫЛ!').width + 56;
-    TX.citySize = fitFont(ctx, 'АЛМАТЫ', 600, FL, 54, s => s * .3, W - 76 - TX.colX);
-    TX.yearSize = fitFont(ctx, '1991–2026', 600, FD, 110, () => 2, W - 82 - TX.colX);
-  }
   const cam = camera(t);
   ctx.translate(W / 2, H / 2); ctx.rotate(cam.roll); ctx.scale(cam.z, cam.z); ctx.translate(-cam.cx, -cam.cy);
   // үстел + қағаз
@@ -328,7 +405,6 @@ export function render(t) {
   // бос қабат — батыр (парақтың үстінде, кейін регистрге түседі)
   ctx.save(); if (t >= LAND) { ctx.beginPath(); ctx.rect(...ART); ctx.clip(); }
   drawHero(t);
-  if (t >= LAND) inkFinish(ctx, TEX, 380, 330, 340, 430, .6);
   ctx.restore();
   // трафарет рамасы
   if (t < SCREEN.lift[1]) {
@@ -348,6 +424,13 @@ export function render(t) {
 // ---------- экрандағы мәтін (readcheck) ----------
 export function texts(t) {
   const out = [];
+  if (LY === WIDE) {
+    if (t >= PULLS.header[1]) out.push({ id: 'header', text: HEADER, x0: 90, y0: 90, x1: 96 + TX.header.w, y1: 270 });
+    if (t >= PULLS.it35[1]) out.push({ id: '35', text: '35 ЖЫЛ!', x0: TX.x35l - 6, y0: 890, x1: TX.rule1, y1: 1030 });
+    if (t >= PULLS.itYear[1]) out.push({ id: 'year', text: '1991–2026', x0: TX.yearX, y0: 925, x1: TX.rule2, y1: 1020 });
+    if (t >= PULLS.itCity[1]) out.push({ id: 'city', text: 'АЛМАТЫ', x0: TX.cityX, y0: 955, x1: W - 90, y1: 1015 });
+    return out;
+  }
   if (t >= PULLS.header[1]) out.push({ id: 'header', text: HEADER, x0: M, y0: 110, x1: W - M, y1: 290 });
   if (t >= PULLS.it35[1]) out.push({ id: '35', text: '35 ЖЫЛ!', x0: 60, y0: 1600, x1: 560, y1: 1850 });
   if (t >= PULLS.itYear[1]) out.push({ id: 'year', text: '1991–2026', x0: 560, y0: 1590, x1: 1000, y1: 1740 });
